@@ -77,7 +77,7 @@ function applyVisualBuilderPageOrder(pageList){
  deck.scrollLeft=0;activePage=0;updateNavigation();
 }
 function renderVisualBuilderPublic(settings){
- const builder=settings?.visual_builder;
+ const builder=settings?.visual_builder_published||settings?.visual_builder;
  if(!builder||!builder.pages||typeof builder.pages!=="object")return;
  for(const [pageId,sectionItems] of Object.entries(builder.pages)){
   if(!visualBuilderPublicPages.includes(pageId)&&!visualBuilderDynamicIds.has(pageId))continue;
@@ -106,7 +106,7 @@ async function loadVisualBuilderPublic(){
  try{
   const {data,error}=await catalogClient.from("site_themes").select("settings").eq("is_active",true).maybeSingle();
   if(error)throw error;
-  if(data?.settings){applyVisualBuilderPageOrder(data.settings.visual_builder?.page_list);renderVisualBuilderPublic(data.settings);}
+  if(data?.settings){const builder=data.settings.visual_builder_published||data.settings.visual_builder;if(builder){applyVisualBuilderPageOrder(builder.page_list);renderVisualBuilderPublic({...data.settings,visual_builder_published:builder});}}
  }catch(error){console.info("Diseño visual personalizado no disponible; se conserva la tienda base.",error?.message||error);}
 }
 
