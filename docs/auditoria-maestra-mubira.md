@@ -1,5 +1,5 @@
 # Auditoría maestra MUBIRA
-**Versión:** 0.1 · **Fecha de corte:** 29 de noviembre de 2026  
+**Versión:** 0.2 · **Fecha de corte:** 29 de noviembre de 2026  
 **Estado:** EN CURSO — diagnóstico estático y revisión de configuración; faltan pruebas funcionales controladas.  
 **Repositorio:** `delgadoniko83-ship-it/-mubira-marketplace`  
 **Rama auditada:** `feat/visual-builder-multipantallas`  
@@ -36,7 +36,7 @@ Auditar MUBIRA como un solo sistema: tienda pública, administrador comercial, a
 | P1 — alto | Cuatro funciones `SECURITY DEFINER` expuestas a `authenticated` son advertidas por Security Advisor. Sus cuerpos revisan roles, pero deben revisarse privilegios y necesidad de exposición. | Confirmado por Advisor |
 | P1 — alto | `protect_mubira_original_theme` no fija `search_path`. | Confirmado por Advisor |
 | P1 — alto | La política UPDATE de `site_themes` permite al administrador técnico actualizar el JSON completo, incluida la versión publicada. El bloqueo de publicación solo en el botón no es una barrera de seguridad. | Confirmado por RLS y código |
-| P1 — alto | La base de datos registra 27 migraciones, pero el repositorio solo contiene 2 archivos SQL en `supabase/migrations`. No se puede reconstruir fielmente la base de datos desde el repositorio. | Confirmado por árbol GitHub y migraciones remotas |
+| P1 — alto | La base de datos registra 27 migraciones, pero la rama contiene 2 archivos SQL cuyos números de versión no coinciden con el historial remoto. La base no es reproducible desde el repositorio. | Confirmado por listado remoto y carpeta GitHub |\n| P1 — alto | Las políticas de Storage se solapan: la regla comercial no excluye `site-themes/`, por lo que un administrador comercial podría escribir en rutas técnicas. | Confirmado por expresiones `pg_policies` |\n| P1 — alto | El bucket público permite lectura anónima de todos los objetos de `mubira-products`, sin separar medios publicados de borradores/rutas técnicas. | Confirmado por configuración del bucket y policy SELECT |
 | P1 — alto | El Estudio 360° tiene HTML y JS en el repositorio, pero `index.html` no carga `studio360.js`; el README afirma que hay un botón público que no aparece en el HTML revisado. El bloque 360 sigue incrustado en la tienda, contrario a la decisión de dejarlo interno. | Confirmado por inspección estática |
 | P2 — medio | README describe un carrito demostrativo y una etapa sin backend; está desactualizado frente a Supabase, pedidos y paneles reales. | Confirmado |
 | P2 — medio | No se encontró `package.json`, suite de pruebas ni configuración de lint/build en el árbol auditado. | Confirmado por árbol del repositorio |
@@ -138,7 +138,7 @@ como funciones `SECURITY DEFINER` ejecutables por `authenticated`. Sus cuerpos i
 El constructor muestra el botón de publicar solo al propietario, pero RLS de `site_themes` autoriza UPDATE a propietario y `technical_admin`. El propietario de publicación debe imponerse en base de datos o en un endpoint de servidor, no solo ocultando el botón.
 
 ### 5.5 Storage
-El bucket es público y sirve medios de producto y de sitio. Las políticas separan rutas comerciales de rutas técnicas. Confirmar en pruebas que:
+El bucket es público y sirve medios de producto y de sitio. Las políticas intentan separar rutas comerciales de rutas técnicas, pero la inspección SQL encontró una superposición: las reglas comerciales de INSERT/UPDATE/DELETE excluyen `site-sections/%` y `site-space-cards/%`, pero no `site-themes/%`. La regla técnica sí incluye `site-themes/%`. Como las políticas permisivas se combinan mediante OR, el permiso comercial puede abarcar también los archivos del constructor. Además, el bucket tiene `public=true` y la policy `Public can view MUBIRA product media` permite SELECT a `anon` y `authenticated` para cualquier objeto del bucket. Por tanto, los medios de borrador/técnicos no tienen privacidad por ruta en lectura. No implica que cualquier visitante pueda escribir; el riesgo identificado es lectura pública y separación de escritura incompleta.\n\nConfirmar en pruebas que:
 - los roles comerciales no puedan escribir bajo `site-themes/`, `site-sections/` ni `site-space-cards/`;
 - los técnicos no puedan alterar rutas comerciales;
 - los borradores y medios no publicados no queden expuestos de manera no deseada;
@@ -183,7 +183,7 @@ No cambiar el bucket a privado sin rediseñar las URLs públicas.
 | Etapa | Alcance | Estado |
 |---|---|---|
 | 1 | Inventario del repositorio, arquitectura, dependencias, GitHub y Render | **Completada en revisión estática inicial** |
-| 2 | Supabase: esquema, migraciones, RLS, Storage, Auth, funciones y seguridad | **Parcial; faltan pruebas de permisos y conciliación completa de migraciones** |
+| 2 | Supabase: esquema, migraciones, RLS, Storage, Auth, funciones y seguridad | **Parcial; inventario de solo lectura ampliado. Pendientes pruebas de permisos y recuperación/conciliación de migraciones** |
 | 3 | Tienda pública: navegación, catálogo, buscador, producto, carrito, checkout, móvil y accesibilidad | Pendiente de pruebas funcionales |
 | 4 | Administrador comercial: CRUD, medios, costos, stock, pedidos, historial, campañas y errores parciales | Parcial por lectura de código; falta recorrido funcional |
 | 5 | Administrador técnico: accesos, constructor, temas, secciones, borradores/publicación, medios y permisos | Parcial por lectura de código; falta recorrido funcional |
@@ -225,3 +225,74 @@ No se recomienda reescribir todo de una vez. Primero cerrar P0, recuperar migrac
 
 ---
 **Regla de mantenimiento:** cada actualización debe añadir fecha, hallazgos nuevos, evidencia, severidad, resolución, commit y pruebas. No marcar un hallazgo como resuelto solo porque se cambió el código; debe existir una verificación funcional o de base de datos.
+
+
+## 13. Ampliación de auditoría Supabase — 29-nov-2026 (solo lectura)
+
+### 13.1 Historial de migraciones: conciliación pendiente P1
+- supabase_migrations.schema_migrations registra **27 migraciones**, desde 20261123122403 hasta 20261125135433.
+- La base registra estas versiones:
+  - 20261123122403 — initial_mubira_catalog_and_admin_security
+  - 20261123122413 — tighten_catalog_policy_and_function_security
+  - 20261124121016 — promotion_consent_and_push_foundation
+  - 20261124121045 — tighten_promotion_rls_and_indexes
+  - 20261124122559 — owner_read_marketing_consent_stats
+  - 20261124134539 — create_mubira_product_media_storage
+  - 20261124154355 — add_editable_storefront_sections
+  - 20261124155235 — editable_space_cards
+  - 20261124161119 — separate_commercial_and_technical_admins
+  - 20261124161244 — refine_admin_role_policies
+  - 20261124161304 — consolidate_marketing_consent_policies
+  - 20261124161715 — technical_access_invites_and_audit_log
+  - 20261124161744 — safe_revoke_technical_admin_access
+  - 20261124161754 — audit_technical_access_changes
+  - 20261124161825 — audit_categories_and_product_media
+  - 20261124222740 — create_commercial_orders
+  - 20261125011348 — commercial_order_history_and_test_mode
+  - 20261125011520 — capture_product_cost_for_order_profit
+  - 20261125011556 — avoid_unverified_profit_estimates
+  - 20261125011616 — protect_product_costs_from_public_catalog
+  - 20261125020242 — create_visual_theme_studio
+  - 20261125020523 — allow_technical_theme_media_uploads
+  - 20261125065432 — protect_mubira_original_visual_theme
+  - 20261125112115 — secure_delete_visual_theme_for_admins
+  - 20261125112618 — atomic_delete_visual_theme
+  - 20261125112657 — remove_old_navidad_environment_cards
+  - 20261125135433 — add_independent_cover_layout_settings
+- La rama feat/visual-builder-multipantallas solo presenta dos archivos en supabase/migrations: 20261125000100_apply_site_theme_atomically.sql y 20261125000200_theme_delete_and_unique_names.sql. Sus versiones no aparecen en las 27 entradas del historial remoto consultado.
+- No ejecutar db reset, migration repair, apply_migration ni scripts históricos para intentar “emparejar” los estados. Próximo paso: recuperar los SQL originales desde el historial Git/commits o respaldos fiables, mapear cada versión contra el estado actual y documentar divergencias. Si no se recupera el contenido original, crear un baseline/reconstrucción explícitamente documentado y revisado; nunca inventar migraciones pasadas.
+
+### 13.2 Funciones privilegiadas y grants
+Consulta de pg_proc, propietarios, proconfig y has_function_privilege:
+- Las cuatro funciones públicas señaladas por Security Advisor son ejecutables por authenticated, pero no por anon ni por PUBLIC según las comprobaciones de privilegios:
+  - archive_commercial_order(uuid,text)
+  - delete_commercial_history_year(integer)
+  - delete_site_theme(uuid)
+  - delete_test_commercial_order(uuid)
+- Las cuatro son SECURITY DEFINER, propiedad de postgres. Sus cuerpos incluyen validaciones de sesión/rol. Esto reduce el acceso anónimo, pero sigue exponiendo operaciones privilegiadas vía RPC a usuarios autenticados; cada función debe conservar el mínimo permiso necesario y validación interna.
+- delete_commercial_history_year confirma el hallazgo P0: elimina cualquier fila del año elegido, sin filtrar is_test.
+- delete_test_commercial_order sí restringe el borrado a filas is_test=true.
+- archive_commercial_order valida rol comercial/owner, evita pedidos de prueba y solo archiva estados delivered o cancelled.
+- delete_site_theme valida owner/technical_admin y protege mubira-base; usa search_path configurado como public, pg_temp, que debe endurecerse.
+- private.claim_technical_admin_invite() se ejecuta por authenticated dentro del esquema private; no aparece en el esquema API público. Revisar exposición de private y grants al hacer pruebas funcionales.
+- protect_mubira_original_theme() es trigger function sin search_path fijo; Security Advisor confirma 1 warning. No se modificó.
+
+### 13.3 Matriz de Storage
+- Bucket mubira-products: public=true, límite 36,700,160 bytes (35 MiB), MIME image/jpeg, image/png, image/webp, video/mp4, video/webm.
+- Policy SELECT Public can view MUBIRA product media: TO anon, authenticated, condición únicamente bucket_id='mubira-products'. La lectura pública cubre todos los objetos del bucket, no solo productos publicados.
+- Policies comerciales de INSERT/UPDATE/DELETE: excluyen nombres site-sections/% y site-space-cards/%, pero no excluyen site-themes/%. La policy técnica de escritura sí cubre site-themes/%. Al ser políticas permisivas, el permiso efectivo es la unión de las condiciones: un commercial_admin podría escribir también bajo site-themes/ si satisface la policy comercial.
+- Policies técnicas incluyen rutas site-sections/%, site-space-cards/%, site-themes/%, autorizando owner o technical_admin.
+- Impacto: separación de permisos de escritura incompleta y lectura de borradores/medios internos potencialmente pública si se conoce la ruta. No se intentó explotar ni modificar nada.
+- Recomendación: definir matriz de acceso por carpeta y estado de publicación. Excluir expresamente site-themes/% de las reglas comerciales; separar medios públicos de borradores privados o usar URLs firmadas si el plan/arquitectura lo permite. Validar compatibilidad antes de cambiar el bucket público.
+
+### 13.4 RLS, performance y configuración observada
+- pg_policies devuelve políticas para tablas principales de catálogo, pedidos, historial, productos, medios, promociones, admins, constructor y storage.objects. Las tablas revisadas en el inventario conservan RLS habilitado.
+- orders permite INSERT a anon y authenticated, que coincide con el checkout público actual; esto refuerza la necesidad de trasladar validación de precio y stock al servidor.
+- Security Advisor, observado a las 11:59 UTC del 29-nov-2026: 1 warning de search_path mutable, 4 warnings de funciones SECURITY DEFINER ejecutables por autenticados y 1 warning de protección de contraseñas filtradas desactivada.
+- Performance Advisor informa 4 claves foráneas sin índice de cobertura: dos en site_themes (created_by, updated_by) y dos en technical_admin_invites (claimed_by, created_by). También informa 11 índices no usados en la carga actual; no eliminarlos durante la etapa de auditoría, porque el prototipo tiene pocos registros y poca actividad.
+- Consultas de pg_settings confirman row_security=on, password_encryption=scram-sha-256 y statement_timeout=120000. Esto no sustituye la revisión de ajustes específicos de Supabase Auth; el estado de protección de contraseñas filtradas proviene del Security Advisor.
+- No se hicieron pruebas activas de suplantación de roles, carga/eliminación de archivos ni llamadas RPC destructivas. Las conclusiones anteriores son de inspección estática de políticas y privilegios.
+
+### 13.5 Estado de la etapa 2
+**Avance:** inventario estático ampliado de migraciones, políticas, funciones privilegiadas, Storage y Advisors completado en esta entrega. **Etapa 2 todavía no se cierra**: faltan recuperación/conciliación del historial SQL y pruebas controladas de permisos con cuentas owner, commercial_admin, technical_admin y visitante anónimo. No cambiar Supabase hasta que el usuario autorice el plan de corrección.
+
