@@ -159,6 +159,7 @@ async function refreshPublishedContent(){
   try{
     await Promise.all([loadEditableSections(),loadEditableSpaceCards()]);
     await loadPublishedVisualTheme();
+    if(typeof window.refreshMubiraVisualBuilder==="function")await window.refreshMubiraVisualBuilder();
   }finally{refreshingPublishedContent=false;}
 }
 refreshPublishedContent();
