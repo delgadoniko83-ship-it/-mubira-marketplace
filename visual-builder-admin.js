@@ -2,7 +2,7 @@ import {createClient} from "https://esm.sh/@supabase/supabase-js@2.119.2";
 const db=createClient("https://ncfjussqankxpmcrhhij.supabase.co","sb_publishable_01DxOQWRyBJAdrUeXh7_gQ_j_qlTvtz");
 const $=id=>document.getElementById(id),stage=$("vbStage"),status=$("vbStatus");
 let pages=[{id:"inicio",name:"Inicio"},{id:"espacios",name:"Espacios"},{id:"coleccion",name:"Colección"},{id:"estudio",name:"Nuestro mundo"}];
-let theme=null,session=null,activePage="inicio",drafts={},pageMeta={},items=[],selected=null,mode="phone",previewing=false,drag=null,pendingFiles=new Map(),pendingBackgroundFiles=new Map(),historyByPage={},historyIndexByPage={};
+let theme=null,session=null,canPublish=false,lastSavedSignature="",activePage="inicio",drafts={},pageMeta={},items=[],selected=null,mode="phone",previewing=false,drag=null,pendingFiles=new Map(),pendingBackgroundFiles=new Map(),historyByPage={},historyIndexByPage={};
 const pageSlug=s=>s.toLocaleLowerCase("es-CO").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,42);
 const say=t=>status.textContent=t,clamp=(v,a,b)=>Math.max(a,Math.min(b,Number(v)||0));
 const uid=()=>"vb-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7);
@@ -23,6 +23,8 @@ function restoreHistory(next){
  historyIndexByPage[activePage]=next;items=JSON.parse(history[next]).map(clean);selected=null;drafts[activePage]=items.map(x=>({...x}));render();syncProps();syncHistoryButtons();say(next===history.length-1?"Cambios restaurados.":"Historial recuperado.");
 }
 function syncHistoryButtons(){const i=historyIndexByPage[activePage]??-1,h=historyByPage[activePage]||[];$("vbUndo").disabled=i<=0;$("vbRedo").disabled=i<0||i>=h.length-1;}
+function serializeVisualBuilder(){return {version:3,updated_at:new Date().toISOString(),page_list:pages.map(({id,name})=>({id,name})),page_meta:pageMeta,pages:Object.fromEntries(Object.entries(drafts).map(([id,list])=>[id,list.map(({id:elementId,type,left,top,width,height,text,font,color,background,path,link,hidden,locked})=>({id:elementId,type,left,top,width,height,text,font,color,background,path,link:String(link||""),hidden:!!hidden,locked:!!locked}))]))};}
+function draftSignature(){return JSON.stringify({page_list:pages.map(({id,name})=>({id,name})),page_meta:pageMeta,pages:Object.fromEntries(Object.entries(drafts))});}
 function bringLayer(front){const i=items.findIndex(x=>x.id===selected);if(i<0)return;const [x]=items.splice(i,1);items.splice(front?items.length:0,0,x);snapshot();render();syncProps();say(front?"Elemento al frente.":"Elemento al fondo.");}
 function renderPageTabs(){
  const host=$("vbPages");host.innerHTML="";
@@ -170,13 +172,14 @@ async function load(){
  if(!s?.user){say("Inicia sesión con Google en el administrador técnico.");return;}
  const [{data:p},{data:a}]=await Promise.all([db.from("admin_profiles").select("role").eq("user_id",s.user.id).maybeSingle(),db.from("admin_access").select("role").eq("user_id",s.user.id)]);
  if(!(p?.role==="owner"||(a||[]).some(v=>v.role==="technical_admin"))){say("Esta cuenta no tiene permiso para usar el Constructor Visual.");return;}
+ canPublish=p?.role==="owner";const publishButton=$("vbPublish");if(publishButton){publishButton.disabled=!canPublish;publishButton.title=canPublish?"Publicar el último borrador guardado":"Solo el propietario puede publicar cambios";}
  const {data,error}=await db.from("site_themes").select("id,theme_key,name,settings").eq("is_active",true).maybeSingle();
  if(error||!data){say("No se encontró un ambiente activo. Abre Ambientes y selecciona uno.");return;}
- theme=data;const saved=data.settings?.visual_builder||{};
+ theme=data;const settings=data.settings||{};const saved=settings.visual_builder_draft||settings.visual_builder_published||settings.visual_builder||{};
  if(saved.pages)drafts=saved.pages;else if(saved.elements?.length)drafts.inicio=saved.elements;
  if(Array.isArray(saved.page_list)&&saved.page_list.length)pages=saved.page_list.filter(p=>p&&p.id&&p.name);
  pageMeta=saved.page_meta&&typeof saved.page_meta==="object"?saved.page_meta:{};
- renderPageTabs();switchPage("inicio");say("Constructor listo. Puedes crear pantallas nuevas y asignarles fondos de video. Todo queda como borrador.");
+ renderPageTabs();switchPage("inicio");lastSavedSignature=draftSignature();say("Constructor listo. Los cambios nuevos se guardan como borrador y solo el propietario puede publicarlos.");
 }
 $("vbSave").addEventListener("click",async()=>{
  if(!theme||!session?.user){say("No hay un ambiente activo o una sesión autorizada.");return;}
@@ -186,11 +189,27 @@ $("vbSave").addEventListener("click",async()=>{
   for(const [page,list] of Object.entries(drafts))for(const x of list){const file=pendingFiles.get(x.id);if(!file)continue;const ext=(file.name.split(".").pop()||"jpg").toLowerCase().replace(/[^a-z0-9]/g,"")||"jpg";const path="visual-builder/"+theme.theme_key+"/"+page+"/"+x.id+"-"+Date.now()+"."+ext;const {data,error}=await db.storage.from("mubira-products").upload(path,file,{upsert:false,contentType:file.type});if(error)throw error;x.path=data.path;x.localUrl="";uploaded.push(data.path);}
   for(const [page,file] of pendingBackgroundFiles){const ext=(file.name.split(".").pop()||"mp4").toLowerCase().replace(/[^a-z0-9]/g,"")||"mp4";const path="visual-builder/"+theme.theme_key+"/"+page+"/background-"+Date.now()+"."+ext;const {data,error}=await db.storage.from("mubira-products").upload(path,file,{upsert:false,contentType:file.type});if(error)throw error;pageMeta[page]={...(pageMeta[page]||{}),background_type:"video",background_path:data.path};delete pageMeta[page].background_local_url;uploaded.push(data.path);}
   const {data:latest,error:readError}=await db.from("site_themes").select("settings").eq("id",theme.id).single();if(readError)throw readError;
-  const settings={...(latest.settings||{}),visual_builder:{version:3,updated_at:new Date().toISOString(),page_list:pages.map(({id,name})=>({id,name})),page_meta:pageMeta,pages:Object.fromEntries(Object.entries(drafts).map(([id,list])=>[id,list.map(({id:elementId,type,left,top,width,height,text,font,color,background,path,link,hidden,locked})=>({id:elementId,type,left,top,width,height,text,font,color,background,path,link:String(link||""),hidden:!!hidden,locked:!!locked}))]))}};
+  const settings={...(latest.settings||{}),visual_builder_draft:serializeVisualBuilder()};
   const {data:saved,error}=await db.from("site_themes").update({settings,updated_by:session.user.id}).eq("id",theme.id).select("id,settings").single();if(error)throw error;
-  if(!saved?.settings?.visual_builder?.pages)throw new Error("No se pudo verificar el guardado.");
-  theme.settings=saved.settings;pendingFiles.clear();pendingBackgroundFiles.clear();items=(drafts[activePage]||[]).map(clean);renderPageTabs();render();say("¡Guardado! "+pages.length+" pantallas y sus fondos quedaron como borradores. La tienda pública no se publicó ni se alteró.");
+  if(!saved?.settings?.visual_builder_draft?.pages)throw new Error("No se pudo verificar el guardado.");
+  theme.settings=saved.settings;pendingFiles.clear();pendingBackgroundFiles.clear();items=(drafts[activePage]||[]).map(clean);renderPageTabs();render();lastSavedSignature=draftSignature();say("¡Borrador guardado! "+pages.length+" pantallas y sus fondos quedaron preparados. La tienda pública no cambia hasta publicar.");
  }catch(e){if(uploaded.length)await db.storage.from("mubira-products").remove(uploaded);say("No se pudo guardar: "+(e.message||"Error desconocido"));}
  finally{btn.disabled=false;}
+});
+
+$("vbPublish").addEventListener("click",async()=>{
+ if(!theme||!session?.user||!canPublish){say("Solo el propietario puede publicar los cambios.");return;}
+ snapshot();
+ if(pendingFiles.size||pendingBackgroundFiles.size||draftSignature()!==lastSavedSignature){say("Primero guarda el borrador. Después podrás publicarlo.");return;}
+ const btn=$("vbPublish");btn.disabled=true;say("Comprobando el último borrador guardado...");
+ try{
+  const {data:latest,error:readError}=await db.from("site_themes").select("settings").eq("id",theme.id).single();if(readError)throw readError;
+  const draft=latest.settings?.visual_builder_draft;if(!draft?.pages)throw new Error("No hay un borrador guardado para publicar.");
+  const settings={...(latest.settings||{}),visual_builder_published:draft,visual_builder_published_at:new Date().toISOString(),visual_builder_published_by:session.user.id};
+  const {data:result,error}=await db.from("site_themes").update({settings,updated_by:session.user.id}).eq("id",theme.id).select("id,settings").single();if(error)throw error;
+  if(!result?.settings?.visual_builder_published?.pages)throw new Error("No se pudo verificar la publicación.");
+  theme.settings=result.settings;say("¡Publicado! La tienda pública ya puede mostrar la versión aprobada. El borrador se conserva para seguir editando.");
+ }catch(e){say("No se pudo publicar: "+(e.message||"Error desconocido"));}
+ finally{btn.disabled=!canPublish;}
 });
 db.auth.onAuthStateChange((_e,s)=>{if(s?.user&&!theme)load();});load();
