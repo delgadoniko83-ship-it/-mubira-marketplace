@@ -354,10 +354,19 @@ async function loadHistory(){
 $("refreshHistory")?.addEventListener("click",loadHistory);
 $("deleteHistoryYear")?.addEventListener("click",async()=>{
  const year=Number($("historyYear").value);if(!year)return;
- if(!confirm("¿Borrar permanentemente el historial archivado de "+year+"? Esta acción no se puede deshacer."))return;
+ const start=new Date(Date.UTC(year,0,1)).toISOString();
+ const end=new Date(Date.UTC(year+1,0,1)).toISOString();
+ const {data:yearRows,error:checkError}=await supabase.from("order_history").select("id,is_test").gte("archived_at",start).lt("archived_at",end);
+ if(checkError){setMessage("historyMessage","No se pudo comprobar la seguridad del borrado: "+checkError.message);return;}
+ if((yearRows||[]).some(row=>row.is_test!==true)){
+  setMessage("historyMessage","Protección activada: ese año contiene pedidos reales o registros no identificados como prueba. No se borró ningún dato.");
+  return;
+ }
+ if(!yearRows?.length){setMessage("historyMessage","No hay registros para borrar en "+year+".");return;}
+ if(!confirm("¿Borrar permanentemente los "+yearRows.length+" registros de PRUEBA de "+year+"? Esta acción no se puede deshacer."))return;
  const {data,error}=await supabase.rpc("delete_commercial_history_year",{p_year:year});
  if(error){setMessage("historyMessage","No se pudo borrar: "+error.message);return;}
- setMessage("historyMessage","Se borraron "+data+" registros de "+year+".");await loadHistory();
+ setMessage("historyMessage","Se borraron "+data+" registros de prueba de "+year+".");await loadHistory();
 });
 document.querySelectorAll("[data-order-view]").forEach(button=>button.addEventListener("click",()=>{
  const history=button.dataset.orderView==="history";$("activeOrdersView").hidden=history;$("orderHistoryView").hidden=!history;
