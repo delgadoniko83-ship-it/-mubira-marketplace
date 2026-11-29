@@ -102,6 +102,7 @@ function renderVisualBuilderPublic(settings){
   if(layer.childElementCount)section.append(layer);
  }
 }
+window.refreshMubiraVisualBuilder=loadVisualBuilderPublic;
 async function loadVisualBuilderPublic(){
  try{
   const {data,error}=await catalogClient.from("site_themes").select("settings").eq("is_active",true).maybeSingle();
