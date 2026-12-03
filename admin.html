@@ -354,10 +354,19 @@ async function loadHistory(){
 $("refreshHistory")?.addEventListener("click",loadHistory);
 $("deleteHistoryYear")?.addEventListener("click",async()=>{
  const year=Number($("historyYear").value);if(!year)return;
- if(!confirm("¿Borrar permanentemente el historial archivado de "+year+"? Esta acción no se puede deshacer."))return;
+ const start=new Date(Date.UTC(year,0,1)).toISOString();
+ const end=new Date(Date.UTC(year+1,0,1)).toISOString();
+ const {data:yearRows,error:checkError}=await supabase.from("order_history").select("id,is_test").gte("archived_at",start).lt("archived_at",end);
+ if(checkError){setMessage("historyMessage","No se pudo comprobar la seguridad del borrado: "+checkError.message);return;}
+ if((yearRows||[]).some(row=>row.is_test!==true)){
+  setMessage("historyMessage","Protección activada: ese año contiene pedidos reales o registros no identificados como prueba. No se borró ningún dato.");
+  return;
+ }
+ if(!yearRows?.length){setMessage("historyMessage","No hay registros para borrar en "+year+".");return;}
+ if(!confirm("¿Borrar permanentemente los "+yearRows.length+" registros de PRUEBA de "+year+"? Esta acción no se puede deshacer."))return;
  const {data,error}=await supabase.rpc("delete_commercial_history_year",{p_year:year});
  if(error){setMessage("historyMessage","No se pudo borrar: "+error.message);return;}
- setMessage("historyMessage","Se borraron "+data+" registros de "+year+".");await loadHistory();
+ setMessage("historyMessage","Se borraron "+data+" registros de prueba de "+year+".");await loadHistory();
 });
 document.querySelectorAll("[data-order-view]").forEach(button=>button.addEventListener("click",()=>{
  const history=button.dataset.orderView==="history";$("activeOrdersView").hidden=history;$("orderHistoryView").hidden=!history;
@@ -533,15 +542,20 @@ async function uploadProductFile(productId,file,mediaType){
 $("clearProduct").addEventListener("click",clearProductForm);
 $("saveProduct").addEventListener("click",async()=>{
  if(!owner||!session?.user){setMessage("productMessage","Tu sesión no tiene permiso comercial activo. Cierra sesión y vuelve a entrar con la cuenta autorizada.");return;}
- const name=$("productName").value.trim(),price=Number($("productPrice").value);
- if(!name||!Number.isFinite(price)||price<0){setMessage("productMessage","Escribe el nombre y un precio válido en COP.");return;}
+ const name=$("productName").value.trim();
+ const rawPrice=$("productPrice").value.trim();
+ const price=Number(rawPrice);
+ const rawStock=$("productStock").value.trim();
+ const stock=Number(rawStock);
+ if(!name||rawPrice===""||!Number.isSafeInteger(price)||price<0){setMessage("productMessage","Escribe el nombre y un precio entero válido en pesos colombianos (COP). El precio no puede quedar vacío.");return;}
+ if(rawStock===""||!Number.isSafeInteger(stock)||stock<0){setMessage("productMessage","Las unidades disponibles deben ser un número entero igual o mayor que cero.");return;}
  const button=$("saveProduct");button.disabled=true;setMessage("productMessage","Guardando ficha del producto...");
  try{
   const categoryId=$("productCategory").value||null;
   if(!categoryId)throw new Error("Selecciona una categoría de la lista antes de guardar.");
   const id=$("productId").value;
-  const rawCost=$("productCost").value.trim();const costPrice=rawCost===""?null:Math.max(0,Number(rawCost));if(costPrice!==null&&(!Number.isFinite(costPrice)||costPrice>price))throw new Error("El costo debe ser válido y no puede superar el precio de venta.");
-   const payload={name,slug:slugify(name),category_id:categoryId,price,currency_code:"COP",short_description:$("productShort").value.trim()||null,description:$("productDescription").value.trim()||null,stock_quantity:Math.max(0,Math.floor(Number($("productStock").value)||0)),is_featured:$("productFeatured").checked,status:$("productPublish").checked?"published":"draft",published_at:$("productPublish").checked?new Date().toISOString():null,updated_at:new Date().toISOString()};
+  const rawCost=$("productCost").value.trim();const costPrice=rawCost===""?null:Number(rawCost);if(costPrice!==null&&(!Number.isSafeInteger(costPrice)||costPrice<0||costPrice>price))throw new Error("El costo debe ser un número entero válido y no puede ser negativo ni superar el precio de venta.");
+   const payload={name,slug:slugify(name),category_id:categoryId,price,currency_code:"COP",short_description:$("productShort").value.trim()||null,description:$("productDescription").value.trim()||null,stock_quantity:stock,is_featured:$("productFeatured").checked,status:$("productPublish").checked?"published":"draft",published_at:$("productPublish").checked?new Date().toISOString():null,updated_at:new Date().toISOString()};
   let productId=id;
   if(id){const {error}=await supabase.from("products").update(payload).eq("id",id);if(error)throw error;}
   else{const {data,error}=await supabase.from("products").insert(payload).select("id").single();if(error)throw error;productId=data.id;}
